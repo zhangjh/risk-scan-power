@@ -1,0 +1,88 @@
+category: 性能风险
+description: 检测可能导致性能瓶颈、资源耗尽的代码模式
+
+rules:
+  - id: PF-001
+    name: N+1查询（跨方法）
+    severity: HIGH
+    description: |
+      循环体内触发数据库查询，可能是直接调用DAO，
+      也可能是调用了一个内部会执行查询的Service方法。
+      AI会沿调用链追踪，判断循环内的方法调用是否最终触发了DB操作。
+    candidate_filter:
+      loop_body_calls:
+        - pattern: ".*Dao\\."
+        - pattern: ".*Mapper\\."
+        - pattern: ".*Repository\\.(find|get|query|select)"
+        - pattern: ".*Service\\.(get|find|query|load)"
+    context_depth: 2
+    prompt_template: "prompts/n-plus-one.md"
+
+  - id: PF-002
+    name: 大事务导致连接池占用
+    severity: HIGH
+    description: |
+      事务方法执行时间过长（包含耗时计算、大量循环、外部调用），
+      长时间占用数据库连接，高并发下连接池耗尽。
+    candidate_filter:
+      method_annotations: ["@Transactional"]
+      method_line_count_gt: 50
+    context_depth: 1
+    prompt_template: "prompts/long-transaction.md"
+
+  - id: PF-003
+    name: 全表查询无分页
+    severity: MEDIUM
+    description: |
+      查询方法返回List但无分页参数，数据量增长后可能导致OOM。
+      AI会判断该查询是否有上游限制（如只在定时任务中调用且数据量可控）。
+    candidate_filter:
+      method_return_type: "List"
+      method_in_class_annotations: ["@Repository", "@Mapper"]
+      method_parameters_not_contain:
+        - pattern: "(?i)(page|limit|offset|Pageable)"
+    context_depth: 2
+    prompt_template: "prompts/unbounded-query.md"
+
+  - id: PF-004
+    name: 同步阻塞在异步上下文
+    severity: MEDIUM
+    description: |
+      在WebFlux/Reactor响应式上下文中执行阻塞IO操作，
+      会阻塞事件循环线程，导致整个服务吞吐量下降。
+    candidate_filter:
+      class_uses_reactive:
+        - pattern: "Mono|Flux|WebFlux"
+      method_body_contains:
+        - pattern: "\\.block\\(\\)"
+        - pattern: "Thread\\.sleep"
+        - pattern: ".*InputStream"
+        - pattern: "JDBC|JdbcTemplate"
+    context_depth: 1
+    prompt_template: "prompts/blocking-in-reactive.md"
+
+  - id: PF-005
+    name: 正则表达式回溯风险(ReDoS)
+    severity: MEDIUM
+    description: |
+      使用了可能导致灾难性回溯的正则表达式，
+      当输入为精心构造的字符串时会导致CPU 100%。
+    candidate_filter:
+      method_body_contains:
+        - pattern: "Pattern\\.compile\\("
+        - pattern: "\\.matches\\("
+        - pattern: "\\.replaceAll\\("
+    context_depth: 0
+    prompt_template: "prompts/redos.md"
+
+  - id: PF-006
+    name: 锁粒度过大
+    severity: MEDIUM
+    description: |
+      synchronized修饰整个方法或锁住大段非临界区代码，
+      在高并发场景下成为性能瓶颈。
+    candidate_filter:
+      method_modifiers_contain: ["synchronized"]
+      method_line_count_gt: 20
+    context_depth: 0
+    prompt_template: "prompts/coarse-lock.md"

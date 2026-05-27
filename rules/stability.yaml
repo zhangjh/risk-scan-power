@@ -1,0 +1,106 @@
+category: 稳定性风险
+description: 检测影响系统可用性和容错能力的风险模式
+
+rules:
+  - id: ST-001
+    name: 关键路径异常被吞
+    severity: HIGH
+    description: |
+      在关键业务路径（支付、订单、数据写入）上，异常被catch后未正确处理：
+      - 空catch块
+      - 仅打印日志但未向上层传递失败信号
+      - 上游调用者依赖返回值判断成功，但异常时返回了默认值
+      AI会根据方法所在的调用链判断其业务重要性。
+    candidate_filter:
+      has_catch_blocks: true
+      catch_body_pattern:
+        - pattern: "\\{\\s*\\}"
+        - pattern: "log\\.(error|warn).*\\n\\s*\\}"
+        - pattern: "e\\.printStackTrace\\(\\)"
+    context_depth: 2
+    prompt_template: "prompts/swallowed-exception.md"
+
+  - id: ST-002
+    name: 外部调用无超时设置
+    severity: HIGH
+    description: |
+      HTTP/RPC/数据库调用未设置超时时间，外部服务hang住时
+      会导致线程池耗尽，进而引发级联故障。
+    candidate_filter:
+      method_calls_contain_any:
+        - pattern: "RestTemplate\\."
+        - pattern: "HttpClient"
+        - pattern: "OkHttpClient"
+        - pattern: ".*FeignClient.*"
+        - pattern: "Socket\\("
+      class_not_contains:
+        - pattern: "connectTimeout|readTimeout|socketTimeout|timeout"
+    context_depth: 1
+    prompt_template: "prompts/missing-timeout.md"
+
+  - id: ST-003
+    name: 外部依赖无降级保护
+    severity: HIGH
+    description: |
+      关键路径上的外部服务调用缺少降级/熔断机制，
+      外部服务不可用时会直接导致本服务不可用。
+      AI会判断该调用是否在关键路径上（vs 可降级的非核心功能）。
+    candidate_filter:
+      method_calls_contain_any:
+        - pattern: ".*Client\\."
+        - pattern: "RestTemplate\\."
+        - pattern: ".*FeignClient.*"
+      class_annotations_absent: ["@HystrixCommand", "@CircuitBreaker", "@Retry"]
+      method_annotations_absent: ["@HystrixCommand", "@CircuitBreaker", "@Retry", "@Fallback"]
+    context_depth: 2
+    prompt_template: "prompts/missing-fallback.md"
+
+  - id: ST-004
+    name: 级联故障风险
+    severity: HIGH
+    description: |
+      循环体内调用外部服务，单次调用的延迟会被放大N倍。
+      若外部服务响应变慢，会迅速耗尽线程池。
+    candidate_filter:
+      loop_body_contains:
+        - pattern: ".*Client\\."
+        - pattern: "RestTemplate\\."
+        - pattern: ".*Dao\\."
+        - pattern: ".*Mapper\\."
+        - pattern: ".*Repository\\."
+    context_depth: 1
+    prompt_template: "prompts/cascade-failure.md"
+
+  - id: ST-005
+    name: 无限重试无退避
+    severity: MEDIUM
+    description: |
+      重试逻辑缺少退避策略和最大重试次数限制，
+      在目标服务故障时会产生重试风暴，加剧故障。
+    candidate_filter:
+      method_body_contains:
+        - pattern: "while.*retry|for.*retry"
+        - pattern: "@Retryable"
+      method_body_not_contains:
+        - pattern: "Thread\\.sleep|backoff|BackOff|maxAttempts"
+    context_depth: 1
+    prompt_template: "prompts/retry-without-backoff.md"
+
+  - id: ST-006
+    name: 资源泄漏
+    severity: MEDIUM
+    description: |
+      数据库连接、文件流、网络连接等资源未在finally块或
+      try-with-resources中关闭。AI会排除由框架自动管理的场景
+      （如Spring JdbcTemplate、MyBatis SqlSession）。
+    candidate_filter:
+      method_body_contains_any:
+        - pattern: "new FileInputStream|new FileOutputStream"
+        - pattern: "new BufferedReader|new BufferedWriter"
+        - pattern: "DriverManager\\.getConnection"
+        - pattern: "new Socket\\("
+      method_body_not_contains:
+        - pattern: "try\\s*\\("
+        - pattern: "finally.*\\.close\\(\\)"
+    context_depth: 0
+    prompt_template: "prompts/resource-leak.md"

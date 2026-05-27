@@ -1,0 +1,110 @@
+category: 安全风险
+description: 检测代码中的安全漏洞和敏感信息泄露风险
+
+rules:
+  - id: SEC-001
+    name: SQL注入风险
+    severity: CRITICAL
+    description: |
+      字符串拼接构造SQL语句，且拼接内容可追溯到外部输入（Controller参数、MQ消息体等）。
+      与传统工具不同，此规则会沿调用链判断拼接变量是否真正来自不可信源。
+    candidate_filter:
+      method_body_contains:
+        - pattern: "\".*SELECT.*\"\\s*\\+"
+        - pattern: "\".*INSERT.*\"\\s*\\+"
+        - pattern: "\".*UPDATE.*\"\\s*\\+"
+        - pattern: "\".*DELETE.*\"\\s*\\+"
+        - pattern: "String\\.format.*(?i)(select|insert|update|delete)"
+    exclude:
+      - test_classes: true
+      - method_annotations: ["@Test"]
+    context_depth: 2
+    prompt_template: "prompts/sql-injection.md"
+
+  - id: SEC-002
+    name: 硬编码凭证
+    severity: CRITICAL
+    description: |
+      代码中出现硬编码的密码、密钥、token等敏感信息。
+      AI会区分真正的凭证 vs 测试mock值 vs 配置模板占位符。
+    candidate_filter:
+      field_or_variable_pattern:
+        - pattern: "(?i)(password|passwd|secret|token|apikey|api_key)\\s*=\\s*\"[^\"]+\""
+        - pattern: "(?i)(access_key|private_key|credential)\\s*=\\s*\"[^\"]+\""
+    exclude:
+      - test_classes: true
+      - file_path_contains: ["test", "mock", "example", "template"]
+    context_depth: 0
+    prompt_template: "prompts/hardcoded-credentials.md"
+
+  - id: SEC-003
+    name: 不安全的反序列化
+    severity: CRITICAL
+    description: |
+      使用ObjectInputStream直接反序列化数据，且数据来源可追溯到外部输入。
+      AI会判断数据源是否可信（内部RPC框架的序列化 vs 用户上传的数据）。
+    candidate_filter:
+      method_calls_contain:
+        - pattern: "ObjectInputStream"
+        - pattern: "readObject\\(\\)"
+        - pattern: "XMLDecoder"
+        - pattern: "fromXML\\("
+    context_depth: 2
+    prompt_template: "prompts/unsafe-deserialization.md"
+
+  - id: SEC-004
+    name: 路径遍历
+    severity: HIGH
+    description: |
+      文件操作的路径参数可追溯到外部输入，且未做路径规范化校验。
+      AI会判断路径参数是否经过了白名单校验或canonicalPath处理。
+    candidate_filter:
+      method_calls_contain:
+        - pattern: "new File\\("
+        - pattern: "Paths\\.get\\("
+        - pattern: "FileInputStream\\("
+        - pattern: "FileOutputStream\\("
+      parameter_from_external: true
+    context_depth: 2
+    prompt_template: "prompts/path-traversal.md"
+
+  - id: SEC-005
+    name: SSRF风险
+    severity: HIGH
+    description: |
+      HTTP请求的URL参数可追溯到外部输入，可能被利用访问内网资源。
+    candidate_filter:
+      method_calls_contain:
+        - pattern: "RestTemplate\\.(get|post|put|delete|exchange)"
+        - pattern: "HttpClient.*execute"
+        - pattern: "URL\\(.*\\)\\.open"
+        - pattern: "OkHttpClient"
+      parameter_from_external: true
+    context_depth: 2
+    prompt_template: "prompts/ssrf.md"
+
+  - id: SEC-006
+    name: 敏感数据未脱敏返回
+    severity: HIGH
+    description: |
+      接口返回的DTO/VO中包含敏感字段（身份证、手机号、银行卡号等），
+      且未经过脱敏处理直接返回给前端。
+    candidate_filter:
+      class_annotations: ["@RestController", "@Controller"]
+      return_type_fields_contain:
+        - pattern: "(?i)(idCard|identity|phone|mobile|bankCard|cardNo|email)"
+    context_depth: 1
+    prompt_template: "prompts/sensitive-data-exposure.md"
+
+  - id: SEC-007
+    name: 缺少鉴权保护的敏感接口
+    severity: HIGH
+    description: |
+      涉及数据修改、删除、管理功能的接口缺少权限校验注解或鉴权逻辑。
+      AI会根据方法语义判断接口的敏感程度。
+    candidate_filter:
+      class_annotations: ["@RestController", "@Controller"]
+      method_annotations_absent: ["@PreAuthorize", "@Secured", "@RolesAllowed"]
+      method_name_pattern: "(?i)(delete|remove|admin|manage|config|setting)"
+    context_depth: 1
+    prompt_template: "prompts/missing-auth.md"

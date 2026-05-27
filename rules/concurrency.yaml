@@ -1,0 +1,100 @@
+category: 并发安全
+description: 检测多线程和并发场景下的数据竞争、死锁等风险
+
+rules:
+  - id: CC-001
+    name: Spring单例Bean中的可变共享状态
+    severity: HIGH
+    description: |
+      Spring默认单例作用域的Bean中存在非线程安全的可变实例变量，
+      在并发请求下会产生数据竞争。
+      AI会排除以下安全场景：
+      - 被@Autowired注入的不可变依赖
+      - 被final修饰且类型本身线程安全的字段
+      - 使用了ThreadLocal的字段
+    candidate_filter:
+      class_annotations_any: ["@Service", "@Component", "@Controller", "@RestController", "@Repository"]
+      has_mutable_instance_fields: true
+      field_exclude:
+        - annotations: ["@Autowired", "@Resource", "@Inject", "@Value"]
+        - modifiers: ["final"]
+        - types: ["AtomicInteger", "AtomicLong", "AtomicReference", "ConcurrentHashMap", "ThreadLocal"]
+    context_depth: 1
+    prompt_template: "prompts/singleton-mutable-state.md"
+
+  - id: CC-002
+    name: 锁顺序不一致导致潜在死锁
+    severity: HIGH
+    description: |
+      多个方法获取多把锁时顺序不一致，存在死锁风险。
+      AI会跨方法追踪synchronized块和Lock.lock()的嵌套顺序。
+    candidate_filter:
+      method_contains_multiple_locks:
+        min_count: 2
+        lock_patterns:
+          - pattern: "synchronized\\s*\\("
+          - pattern: "\\.lock\\(\\)"
+          - pattern: "\\.tryLock\\("
+    context_depth: 2
+    prompt_template: "prompts/lock-ordering.md"
+
+  - id: CC-003
+    name: 双重检查锁定实现缺陷
+    severity: MEDIUM
+    description: |
+      Double-Checked Locking模式实现不正确，
+      如缺少volatile修饰符导致指令重排序问题。
+    candidate_filter:
+      method_body_contains:
+        - pattern: "if\\s*\\(.*==\\s*null\\)"
+        - pattern: "synchronized"
+    context_depth: 0
+    prompt_template: "prompts/double-checked-locking.md"
+
+  - id: CC-004
+    name: 线程池配置不当
+    severity: HIGH
+    description: |
+      线程池使用无界队列（LinkedBlockingQueue无容量限制）或
+      直接new Thread而非使用线程池，可能导致OOM或资源耗尽。
+    candidate_filter:
+      method_body_contains_any:
+        - pattern: "new Thread\\("
+        - pattern: "Executors\\.newFixedThreadPool"
+        - pattern: "Executors\\.newCachedThreadPool"
+        - pattern: "Executors\\.newSingleThreadExecutor"
+        - pattern: "new LinkedBlockingQueue\\(\\)"
+    context_depth: 0
+    prompt_template: "prompts/thread-pool-config.md"
+
+  - id: CC-005
+    name: CompletableFuture异常未处理
+    severity: MEDIUM
+    description: |
+      CompletableFuture链中缺少exceptionally/handle处理，
+      异步任务的异常被静默吞掉，问题无法追踪。
+    candidate_filter:
+      method_body_contains:
+        - pattern: "CompletableFuture\\."
+      method_body_not_contains:
+        - pattern: "\\.(exceptionally|handle|whenComplete)\\("
+    context_depth: 1
+    prompt_template: "prompts/completable-future-exception.md"
+
+  - id: CC-006
+    name: 非线程安全集合在并发场景使用
+    severity: HIGH
+    description: |
+      HashMap、ArrayList等非线程安全集合作为共享状态，
+      在多线程环境下使用可能导致数据丢失或死循环。
+    candidate_filter:
+      class_annotations_any: ["@Service", "@Component"]
+      field_types_contain:
+        - pattern: "HashMap"
+        - pattern: "ArrayList"
+        - pattern: "HashSet"
+        - pattern: "LinkedList"
+      field_not_local: true
+      field_modifiers_absent: ["final"]
+    context_depth: 1
+    prompt_template: "prompts/unsafe-collection-sharing.md"

@@ -1,0 +1,99 @@
+category: 数据一致性
+description: 检测数据一致性相关的风险，包括事务管理、缓存一致性、分布式数据问题
+
+rules:
+  - id: DC-001
+    name: 大事务包含外部调用
+    severity: HIGH
+    description: |
+      @Transactional方法内包含RPC/HTTP/MQ调用，导致：
+      1. 数据库连接长时间占用，连接池耗尽
+      2. 外部调用超时导致事务超时
+      3. 外部调用成功但事务回滚，数据不一致
+    candidate_filter:
+      method_annotations: ["@Transactional"]
+      calls_contain_any:
+        - pattern: ".*Client\\."
+        - pattern: ".*FeignClient.*"
+        - pattern: "RestTemplate\\."
+        - pattern: ".*Producer\\.send"
+        - pattern: ".*Template\\.send"
+        - pattern: ".*Template\\.convertAndSend"
+        - pattern: "HttpClient.*"
+    context_depth: 2
+    prompt_template: "prompts/large-transaction.md"
+
+  - id: DC-002
+    name: 缓存与DB双写无一致性保障
+    severity: HIGH
+    description: |
+      同时操作缓存和数据库，但缺少一致性保障机制。
+      常见问题：先更新缓存再写DB（DB失败缓存脏数据）、
+      先写DB再更新缓存（并发下缓存被覆盖为旧值）。
+    candidate_filter:
+      method_calls_all:
+        - group:
+          - pattern: ".*Cache.*(put|set|delete|remove|evict).*"
+          - pattern: ".*RedisTemplate.*(set|delete|opsFor).*"
+          - pattern: ".*StringRedisTemplate.*"
+        - group:
+          - pattern: ".*Dao.*(insert|update|delete|save).*"
+          - pattern: ".*Repository.*(save|delete).*"
+          - pattern: ".*Mapper.*(insert|update|delete).*"
+    context_depth: 1
+    prompt_template: "prompts/cache-db-consistency.md"
+
+  - id: DC-003
+    name: 事务传播行为不当
+    severity: MEDIUM
+    description: |
+      内层@Transactional方法的传播行为与外层不匹配，可能导致：
+      - REQUIRES_NEW导致内层提交后外层回滚，数据不一致
+      - 内层异常被catch后外层事务不回滚
+      - NOT_SUPPORTED导致部分操作在事务外执行
+    candidate_filter:
+      method_annotations: ["@Transactional"]
+      called_by_transactional: true
+    context_depth: 2
+    prompt_template: "prompts/transaction-propagation.md"
+
+  - id: DC-004
+    name: 事务自调用失效
+    severity: HIGH
+    description: |
+      同一个类内部方法调用带@Transactional注解的方法，
+      由于Spring AOP代理机制，事务注解不会生效。
+    candidate_filter:
+      method_annotations: ["@Transactional"]
+      called_by_same_class: true
+    context_depth: 1
+    prompt_template: "prompts/transaction-self-invocation.md"
+
+  - id: DC-005
+    name: 分布式操作缺少补偿机制
+    severity: HIGH
+    description: |
+      跨服务的多步写操作（如：扣库存→创建订单→发通知），
+      中间步骤失败后缺少回滚/补偿逻辑，导致数据不一致。
+    candidate_filter:
+      method_contains_multiple_service_calls:
+        min_count: 2
+        call_patterns:
+          - pattern: ".*Service\\.(create|update|delete|save|insert|deduct|add).*"
+          - pattern: ".*Client\\.(create|update|delete|save).*"
+    context_depth: 2
+    prompt_template: "prompts/distributed-compensation.md"
+
+  - id: DC-006
+    name: 幂等性缺失
+    severity: HIGH
+    description: |
+      涉及资金、库存等关键操作的接口缺少幂等保护，
+      重复请求（网络重试、用户重复点击）会导致重复扣款/发货。
+    candidate_filter:
+      class_annotations: ["@RestController", "@Controller"]
+      method_name_pattern: "(?i)(pay|charge|deduct|transfer|withdraw|refund|create.*order)"
+      method_body_not_contains:
+        - pattern: "(?i)(idempotent|dedup|requestId|orderNo.*exist|lock)"
+    context_depth: 1
+    prompt_template: "prompts/idempotency.md"

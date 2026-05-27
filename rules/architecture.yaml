@@ -1,0 +1,65 @@
+category: 架构风险
+description: 检测架构层面的设计缺陷和隐式耦合
+
+rules:
+  - id: AR-001
+    name: 上帝类（God Class）
+    severity: MEDIUM
+    description: |
+      单个类承担过多职责，方法数量过多且语义分散。
+      AI会分析方法的语义聚合度，而非仅看行数。
+      一个1000行但所有方法围绕同一领域的类可能是合理的，
+      但一个500行却混合了用户管理、订单处理、通知发送的类是有问题的。
+    candidate_filter:
+      class_method_count_gt: 20
+      class_line_count_gt: 500
+    context_depth: 0
+    prompt_template: "prompts/god-class.md"
+
+  - id: AR-002
+    name: 循环依赖
+    severity: MEDIUM
+    description: |
+      包或模块之间存在循环依赖，导致无法独立部署、测试困难。
+      AI会区分技术性循环依赖（可通过接口解耦）和业务性循环依赖（需要重新划分领域）。
+    candidate_filter:
+      package_dependency_cycle: true
+    context_depth: 1
+    prompt_template: "prompts/circular-dependency.md"
+
+  - id: AR-003
+    name: 层级穿透
+    severity: MEDIUM
+    description: |
+      Controller直接调用DAO/Mapper跳过Service层，
+      或Service直接操作HttpServletRequest/Response。
+      破坏分层架构，导致业务逻辑散落各层。
+    candidate_filter:
+      layer_violation:
+        - controller_calls: [".*Dao", ".*Mapper", ".*Repository"]
+        - service_uses: ["HttpServletRequest", "HttpServletResponse", "HttpSession"]
+    context_depth: 1
+    prompt_template: "prompts/layer-violation.md"
+
+  - id: AR-004
+    name: 隐式耦合（共享数据库表）
+    severity: HIGH
+    description: |
+      多个服务/模块直接读写同一张数据库表，
+      形成通过数据库的隐式耦合，任何表结构变更都会影响多方。
+    candidate_filter:
+      multiple_modules_access_same_table: true
+    context_depth: 1
+    prompt_template: "prompts/implicit-coupling.md"
+
+  - id: AR-005
+    name: 过度耦合
+    severity: MEDIUM
+    description: |
+      单个类依赖过多其他类（高扇出），
+      任何被依赖类的变更都可能影响该类。
+    candidate_filter:
+      class_dependency_count_gt: 15
+      exclude_common_types: ["String", "List", "Map", "Logger", "Integer", "Long"]
+    context_depth: 0
+    prompt_template: "prompts/high-coupling.md"
